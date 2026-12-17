@@ -1,0 +1,41 @@
+{
+  "name": "catalogue-tooling-template",
+  "version": "0.0.0",
+  "private": true,
+  "engines": { "node": ">=24.2.0" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs scripts/*.test.mjs",
+    "catalog:sync": "node scripts/catalog.mjs sync",
+    "catalog:validate": "node scripts/catalog.mjs validate",
+    "catalog:pack": "node scripts/catalog.mjs pack",
+    "skills:find": "node scripts/find-external-skills.mjs",
+    "skills:list": "node scripts/manage-external-skills.mjs list",
+    "skills:add": "node scripts/manage-external-skills.mjs add",
+    "skills:remove": "node scripts/manage-external-skills.mjs remove",
+    "skills:restore": "node scripts/restore-skills.mjs",
+    "skills:restore:plan": "node scripts/restore-skills.mjs --plan",
+    "skills:update:check": "node scripts/update-skills.mjs --check",
+    "skills:update": "node scripts/update-skills.mjs",
+    "skillset:inventory": "node scripts/skill-inventory.mjs",
+    "skillset:classify": "node scripts/skill-classification.mjs",
+    "skillset:generate": "node scripts/generate-skillsets.mjs generate",
+    "skillset:validate": "node scripts/generate-skillsets.mjs validate",
+    "skillset:report": "node scripts/generate-skillsets.mjs report",
+    "skillset:list": "node scripts/skillset.mjs list",
+    "skillset:show": "node scripts/skillset.mjs show",
+    "skillset:resolve": "node scripts/skillset.mjs resolve",
+    "skillset:search": "node scripts/skillset.mjs search",
+    "profile:list": "node scripts/profile.mjs list",
+    "profile:show": "node scripts/profile.mjs show",
+    "profile:resolve": "node scripts/profile.mjs resolve",
+    "profile:search": "node scripts/profile.mjs search",
+    "profile:validate": "node scripts/profile.mjs validate",
+    "profile:compare": "node scripts/profile.mjs compare"
+  },
+  "devDependencies": {
+    "jsonc-parser": "3.3.1",
+    "skills": "1.10.1",
+    "yazl": "3.3.1"
+  },
+  "overrides": { "skills": { "tar": "8.1.4" } }
+}
