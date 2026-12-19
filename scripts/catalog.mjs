@@ -10,6 +10,7 @@ import { validateInstallation } from './validate-installation.mjs';
 import { readUniqueJson } from './unique-json.mjs';
 import { planRestore, restoreSkills } from './restore-skills.mjs';
 import { guardCatalog } from './catalog-guard.mjs';
+import { loadCatalogAgents } from './catalog-agents.mjs';
 
 const root = process.cwd();
 const maxFile = 16 * 1024 * 1024;
@@ -19,6 +20,7 @@ const maxArchive = 32 * 1024 * 1024;
 async function validate() {
   guardCatalog(root, { requireManifest: true, full: true });
   checkInputs();
+  loadCatalogAgents(root);
   const cached = readUniqueJson(join(root, '.runtime/skill-inventory.json'), 'inventory cache');
   if (!isDeepStrictEqual(cached, buildInventory(root))) {
     throw new Error('Inventory is stale; run npm run catalog:sync.');
@@ -59,7 +61,7 @@ function checkInputs({ optionalCache = false } = {}) {
   }
   const runtime = lstatSync(join(root, '.runtime'), { throwIfNoEntry: false });
   if ((!runtime && !optionalCache) || (runtime && (runtime.isSymbolicLink() || !runtime.isDirectory()))) throw new Error('Unsafe directory: .runtime');
-  for (const path of ['skills', 'external-skills']) {
+  for (const path of ['skills', 'external-skills', 'agents']) {
     let present = true;
     try { lstatSync(join(root, path)); } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -124,6 +126,11 @@ async function pack(output) {
     for (const name of readdirSync(join(root, dir)).sort()) if (!(dir === 'profiles' && name === 'schema.json') && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.json$/.test(name)) add(`${dir}/${name}`);
   }
   for (const file of ['skillsets/taxonomy.json', 'skillsets/assignments.json']) add(file);
+  const agents = loadCatalogAgents(root);
+  if (agents) {
+    add('agents', true);
+    for (const id of agents.keys()) add(`agents/${id}.md`);
+  }
   for (const skill of inventory.skills) {
     if (!skill.installed) continue;
     if (typeof skill.path !== 'string' || !/^(?:skills|external-skills)\/.+\/SKILL\.md$/.test(skill.path))

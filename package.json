@@ -35,6 +35,7 @@
   "devDependencies": {
     "jsonc-parser": "3.3.1",
     "skills": "1.10.1",
+    "yaml": "2.9.1",
     "yazl": "3.3.1"
   },
   "overrides": { "skills": { "tar": "8.1.4" } }
