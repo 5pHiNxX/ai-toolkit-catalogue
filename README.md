@@ -1,6 +1,6 @@
 # AI Toolkit catalog template
 
-Create and maintain **your own** catalog of reusable skill instructions, skillsets, and profiles. A catalog is data consumed by the separately installed AI Toolkit plugin; it is not itself a plugin or an npm package to install in OpenCode.
+Create and maintain **your own** catalog of reusable skill instructions, skillsets, profiles, and agents. A catalog is data consumed by the separately installed AI Toolkit plugin; it is not itself a plugin or an npm package to install in OpenCode.
 
 This template starts empty: it contains no contributed skills or agents, and no default staff content is downloaded. Its initial external lock is:
 
@@ -38,6 +38,42 @@ Sync restores the current lock, refreshes inventory and generated definitions, a
 Edit `ai-toolkit.catalog.json` and replace the placeholder `change-this-catalog-id` with your own unique, stable `id` before sharing it. This is the **manifest ID**, not the fixed filename `ai-toolkit.catalog.json` or the Git repository name. IDs are case-sensitive, 1–128 characters, start with an ASCII letter or digit, and otherwise use ASCII letters, digits, `.`, `_` or `-`. Changing an ID creates a separate selection namespace. The template's `minimal` compatibility profile is empty and is its initial `defaultProfile`. The optional `defaultProfile` must name an existing profile or the plugin's built-in `all`; without one a new selection is empty. `all` selects installed inventory skills, so it is empty in a fresh catalog.
 
 ## Write and organize your catalog
+
+### Add an agent
+
+Create a UTF-8 Markdown file such as `agents/reviewer.md`:
+
+```markdown
+---
+description: Reviews changes for correctness.
+mode: subagent
+model: openai/example-model#high
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+---
+
+Review changes and report actionable findings without editing files.
+```
+
+Use a flat `agents/` directory and lowercase kebab-case filenames. The filename
+is the ID; `name`, if supplied, must match. A nonempty description and body are
+required. Optional frontmatter supports `mode` (`primary`, `subagent`, `all`),
+`model` (`provider/model#variant`), ordered V2 `permissions`, `hidden`, `color`,
+positive `steps`, and `request` with `headers` and/or `body`. Unsupported
+fields, unsafe links, and nested entries are errors. `npm run catalog:validate`
+validates agents and `npm run catalog:pack -- --output ... --confirm-reviewed`
+includes them in releases. See the plugin's catalog guide for the full contract.
+
+Catalog agents start unselected. In a compatible plugin, `/toolkit` enables or
+disables them and selects a visible primary-capable agent as the location's
+default. Agent selections are stored separately per catalog and can be exported
+to the project. Enabling runtime agents requires the server opt-in
+`AI_TOOLKIT_REGISTER_AGENTS=1`; read the plugin README's warnings about native
+disabled entries and permission rules first. Review agent instructions, model
+choices, permissions, provenance, and distribution rights before using or
+sharing them.
 
 ### Add your own skill
 
@@ -201,7 +237,7 @@ npm run catalog:pack -- --output ../catalog-release.zip --confirm-reviewed
 
 Choose a **new** output filename in an existing parent directory: the packer will not overwrite a file or create its parent. The output parent must support hard links for atomic, no-overwrite publication; its path must not traverse symlinks. `--confirm-reviewed` explicitly confirms your review. The command validates without refreshing the catalog, rejects stale inventory or changed pinned resources, creates a flat ZIP, and prints its lowercase SHA-256; it does **not** upload it. Inspect the archive before sharing and save the printed digest.
 
-The packer includes the manifest, current `.runtime/skill-inventory.json`, profiles, taxonomy, assignments, definitions and installed skill directories, plus permitted root license and notice files if present. It excludes `profiles/schema.json`, other runtime state, and unrelated files. Portable dotfiles in skill resources are included: inspect them for secrets before exporting. The packer rejects resources named `.git`, `node_modules`, `.env`, `.env.*`, `.ssh`, or `.aws` (case-insensitively); these checks do not replace a thorough review.
+The packer includes the manifest, current `.runtime/skill-inventory.json`, profiles, taxonomy, assignments, definitions, installed skill directories and catalog agents, plus permitted root license and notice files if present. It excludes `profiles/schema.json`, other runtime state, and unrelated files. Portable dotfiles in skill resources are included: inspect them for secrets before exporting. The packer rejects resources named `.git`, `node_modules`, `.env`, `.env.*`, `.ssh`, or `.aws` (case-insensitively); these checks do not replace a thorough review.
 
 Upload the exact ZIP as a public GitHub **release asset**, not a GitHub-generated source archive. Once the plugin is available, configure:
 
@@ -226,7 +262,7 @@ The plugin may fall back to a previously verified cached release from the same c
 
 ## Versioning, migration, and rollback
 
-Commit the manifest, lock, authored skills and resources, taxonomy, assignments, generated definitions, custom sets and profiles after review. `external-skills/` is reconstructed from the lock; `.runtime/` is machine-local state and should not be committed. The release ZIP is different: it contains the generated inventory and installed resources, subject to the resource restrictions above. Review `git status` and `git diff` before sharing; do not commit scratch plans or unrelated changes.
+Commit the manifest, lock, authored skills and resources, agents, taxonomy, assignments, generated definitions, custom sets and profiles after review. `external-skills/` is reconstructed from the lock; `.runtime/` is machine-local state and should not be committed. The release ZIP is different: it contains the generated inventory and installed resources, subject to the resource restrictions above. Review `git status` and `git diff` before sharing; do not commit scratch plans or unrelated changes.
 
 Each checkout receives reviewed changes through Git, then runs `npm ci` as needed and `npm run catalog:sync`. Sync uses exactly the checked-out pins; it does not fetch the latest versions. Reload the plugin in each consuming project.
 
@@ -243,6 +279,24 @@ To roll back, review history and revert only the intended lock and catalog chang
 - **Plugin cannot load the catalog:** confirm the plugin is actually available, the absolute path or release URL, matching manifest ID, current inventory, complete files, and checksum. Inspect `/toolkit` status and any cached-release warning.
 - **Permission or licensing uncertainty:** stop before import, use, or publication until you have reviewed the source and rights. A successful validation is not a security or license audit.
 
+## Maintaining the shared agent contract
+
+For maintainers changing the agent file format, `scripts/catalog-agents.mjs` in
+this template is the canonical parser. The plugin's `catalog-agents.mjs` is a
+generated copy, so both packages remain usable independently. After reviewing
+your changes, check or update a separate plugin checkout with its absolute path:
+
+```sh
+node scripts/sync-plugin-agent-contract.mjs --check /absolute/path/to/ai-toolkit-plugin
+node scripts/sync-plugin-agent-contract.mjs --write /absolute/path/to/ai-toolkit-plugin
+```
+
+`--write` updates only a marked generated file; it refuses an unmarked file.
+Review the resulting plugin diff and keep the exact `yaml` dependency version
+aligned in both packages. To run the cross-repository contract and
+release-roundtrip tests, set `CATALOG_PLUGIN_DIR` to that absolute plugin path
+before running `npm test`. Without it, those integration tests are skipped.
+
 ## npm script reference
 
 Run commands in the catalog root. Use `npm run SCRIPT -- ARGUMENTS` to pass flags, `npm run --silent` for clean JSON where supported, and `--help` where available. `npm run` lists the scripts provided by your checkout.
@@ -251,7 +305,7 @@ Run commands in the catalog root. Use `npm run SCRIPT -- ARGUMENTS` to pass flag
 | --- | --- |
 | `test` | Run the repository's automated tests. |
 | `catalog:sync` | Restore locked skills, refresh inventory, regenerate definitions and validate. May contact pinned sources. |
-| `catalog:validate` | Read-only validation of the manifest, inventory freshness, generated definitions, skillsets and profiles. |
+| `catalog:validate` | Read-only validation of the manifest, agents, inventory freshness, generated definitions, skillsets and profiles. |
 | `catalog:pack` | Validate without refreshing, then write a new ZIP using `--output FILE --confirm-reviewed`; print its SHA-256. |
 | `skills:find` | Search for external skills. |
 | `skills:list` | Show managed lock IDs, sources and pins. |

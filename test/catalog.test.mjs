@@ -12,6 +12,7 @@ import { runManagedSkills } from '../scripts/manage-external-skills.mjs';
 import { planSkillUpdates } from '../scripts/plan-skill-updates.mjs';
 
 const script = new URL('../scripts/catalog.mjs', import.meta.url);
+const syncAgentContract = fileURLToPath(new URL('../scripts/sync-plugin-agent-contract.mjs', import.meta.url));
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'catalog-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -28,11 +29,48 @@ function fixture(t) {
 function run(root, ...args) {
   return spawnSync(process.execPath, [fileURLToPath(script), ...args], { cwd: root, encoding: 'utf8' });
 }
+test('agent contract synchronization detects and repairs a stale generated plugin copy', (t) => {
+  const root = fixture(t);
+  const plugin = join(root, 'plugin');
+  mkdirSync(plugin);
+  writeFileSync(join(plugin, 'catalog-agents.mjs'), '// Generated from ai-toolkit-catalogue/scripts/catalog-agents.mjs; do not edit directly.\nold\n');
+  const sync = (mode) => spawnSync(process.execPath, [syncAgentContract, mode, plugin], { encoding: 'utf8' });
+  assert.notEqual(sync('--check').status, 0);
+  const written = sync('--write');
+  assert.equal(written.status, 0, written.stderr);
+  const checked = sync('--check');
+  assert.equal(checked.status, 0, checked.stderr);
+  writeFileSync(join(plugin, 'catalog-agents.mjs'), 'independent user work');
+  assert.notEqual(sync('--write').status, 0);
+  assert.equal(readFileSync(join(plugin, 'catalog-agents.mjs'), 'utf8'), 'independent user work');
+});
+
+test('plugin and template share the generated agent contract', { skip: !process.env.CATALOG_PLUGIN_DIR }, () => {
+  const result = spawnSync(process.execPath, [syncAgentContract, '--check', process.env.CATALOG_PLUGIN_DIR], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const plugin = JSON.parse(readFileSync(join(process.env.CATALOG_PLUGIN_DIR, 'package.json'), 'utf8'));
+  const template = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(plugin.dependencies.yaml, template.devDependencies.yaml, 'Agent parsers must use the same YAML version');
+});
 test('sync produces an empty inventory and validate accepts it', (t) => {
   const root = fixture(t);
   assert.equal(run(root, 'sync').status, 0);
   assert.deepEqual(JSON.parse(readFileSync(join(root, '.runtime/skill-inventory.json'))).skills, []);
   assert.equal(run(root, 'validate').status, 0);
+});
+test('catalog agents are validated and included in release archives', (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, 'agents'));
+  writeFileSync(join(root, 'agents/writer.md'), '---\ndescription: Writes\nmode: primary\nmodel: openai/example#high\npermissions:\n  - action: edit\n    resource: "*"\n    effect: deny\n---\nWrite carefully.\n');
+  const sync = run(root, 'sync');
+  assert.equal(sync.status, 0, sync.stderr);
+  const packed = run(root, 'pack', '--output', join(root, 'out.zip'), '--confirm-reviewed');
+  assert.equal(packed.status, 0, packed.stderr);
+  assert.ok(readFileSync(join(root, 'out.zip')).includes(Buffer.from('agents/writer.md')));
+  writeFileSync(join(root, 'agents/writer.md'), '---\ndescription: Bad\nmode: invalid\n---\nBody');
+  const invalid = run(root, 'validate');
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /agent metadata/i);
 });
 test('sync fails without network when a pinned destination is obstructed', (t) => {
   const root = fixture(t);
@@ -283,6 +321,8 @@ test('pack rejects links inside inventoried resources', (t) => {
 for (const populated of [false, true]) test(`plugin preflight and release round-trip accept ${populated ? 'populated' : 'empty'} artifact`, { skip: !process.env.CATALOG_PLUGIN_DIR }, async (t) => {
   const root = fixture(t);
   if (populated) {
+    mkdirSync(join(root, 'agents'));
+    writeFileSync(join(root, 'agents/writer.md'), '---\ndescription: Writes\nmode: primary\nmodel: openai/example#high\npermissions:\n  - action: edit\n    resource: "*"\n    effect: deny\n---\nWrite carefully.\n');
     mkdirSync(join(root, 'skills/hello/resources'), { recursive: true });
     writeFileSync(join(root, 'skills/hello/SKILL.md'), '---\nname: hello\ndescription: Hello.\n---\nHello.\n');
     writeFileSync(join(root, 'skills/hello/resources/example.txt'), 'resource');
@@ -311,6 +351,33 @@ for (const populated of [false, true]) test(`plugin preflight and release round-
     const loaded = await resolveCatalog(config, { cacheDir: join(root, 'cache'), validate: preflightCatalog });
     assert.equal(loaded.id, 'fixture');
     await preflightCatalog({ root: loaded.root, defaultProfile: loaded.defaultProfile });
-    if (populated) assert.equal(readFileSync(join(loaded.root, 'skills/hello/resources/example.txt'), 'utf8'), 'resource');
+    if (populated) {
+      assert.equal(readFileSync(join(loaded.root, 'skills/hello/resources/example.txt'), 'utf8'), 'resource');
+      const { loadCatalogAgents } = await import(pathToFileURL(join(plugin, 'catalog-agents.mjs')));
+      assert.deepEqual(loadCatalogAgents(loaded.root).get('writer').model, { providerID: 'openai', id: 'example', variant: 'high' });
+      const { createController } = await import(pathToFileURL(join(plugin, 'core.mjs')));
+      const data = new Map();
+      let transform;
+      let defaultAgent;
+      const agent = {
+        transform: async (fn) => { transform = fn; },
+        list: async () => {
+          const entries = new Map();
+          defaultAgent = undefined;
+          transform({ get: (id) => entries.get(id), update: (id, fn) => { const draft = { id, permissions: [] }; fn(draft); entries.set(id, draft); }, default: (id) => { defaultAgent = id; } });
+          return [...entries.values()];
+        },
+        reload: async () => {},
+      };
+      const controller = createController({ repo: loaded.root, catalogId: loaded.id, defaultProfile: loaded.defaultProfile,
+        storage: { get: async (key) => data.get(key), set: async (key, value) => data.set(key, value) },
+        skill: { transform: async () => {}, reload: async () => {} }, agent, registerAgents: true });
+      await controller.start();
+      await controller.toggle('agent', 'writer');
+      await controller.setDefaultAgent('writer');
+      assert.equal(defaultAgent, 'writer');
+      await controller.toggle('agent', 'writer');
+      assert.equal(defaultAgent, undefined);
+    }
   } finally { globalThis.fetch = original; }
 });
